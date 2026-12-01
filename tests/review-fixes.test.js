@@ -100,3 +100,9 @@ test('I8: a word the dictionary only lists in capitals is still a word', async (
 test('I9: "I" in a right-shifted sentence is corrected by its neighbours', async () => {
   expect((await correct(encodeText('I am here', 'right'))).text).toBe('I am here');
 });
+
+test('a Caps Lock slip that did not toggle Caps Lock leaves the case alone', async () => {
+  // macOS can ignore a quick tap: the press arrives but Caps Lock stays off
+  const log = encodeText('I saw an ant today', 'left').map(x => ({ ...x, caps: false }));
+  expect((await correct(log)).text).toBe('I saw an ant today');
+});

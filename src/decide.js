@@ -94,7 +94,11 @@ function stepsFor(d) {
 // really a shifted "a" leaves Caps Lock on for every word after it.
 function finalize(decisions) {
   let parity = 0;
+  const all = decisions.flatMap(d => d.presses);
+  let offset = 0;
   return decisions.map(d => {
+    const base = offset;
+    offset += d.presses.length;
     const [start, end] = d.cands.core;
     const cand = d.chosenCand;
     // A decode that peeled punctuation off covers only its own codes.
@@ -102,7 +106,9 @@ function finalize(decisions) {
     const letters = cand.codes ? presses : presses.filter(p => p.code !== 'CapsLock');
     const uppers = letters.map((p, i) => {
       if (cand.codes && p.code === 'CapsLock' && cand.codes[i] === 'KeyA') {
-        parity ^= 1;
+        // Undo the toggle only if Caps Lock really changed (macOS can ignore a quick tap).
+        const g = base + start + i;
+        if ((all[g - 1]?.caps ?? false) !== (all[g + 1]?.caps ?? p.caps)) parity ^= 1;
         return false;
       }
       return intendedUpper(p, parity);
