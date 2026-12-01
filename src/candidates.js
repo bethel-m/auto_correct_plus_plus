@@ -77,7 +77,9 @@ function generate(presses, dict) {
     const read = codes.includes(null) ? null : readCodes(presses, codes);
     const real = isReal(dict, read);
     attempts.push({ dir, text: read?.text ?? null, real });
-    if (!real || read.text === literal?.text) continue;
+    // One-letter words are everywhere in the dictionary, so a real one-letter
+    // word says nothing about a shift.
+    if (!real || read.text === literal?.text || (literal && presses.length === 1)) continue;
     shiftFull.push({ text: read.text, kind: 'shift-full', dir, codes, changed: changedCount(presses, codes) });
   }
 

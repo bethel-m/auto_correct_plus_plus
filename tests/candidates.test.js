@@ -73,3 +73,12 @@ test('attempts record failed decodes for the step log', () => {
     { dir: 'left', text: ',d.t', real: false },
   ]);
 });
+
+test('a one-letter word is not shift-decoded', () => {
+  expect(candidatesFor(word('i'), dict).shiftFull).toEqual([]);
+});
+
+test('a lone caps lock still decodes to "a"', () => {
+  const c = candidatesFor({ presses: [p('CapsLock', false, true)], trailing: [] }, dict);
+  expect(c.shiftFull.map(x => x.text)).toEqual(['a']);
+});
