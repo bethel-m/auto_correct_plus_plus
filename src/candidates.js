@@ -71,11 +71,13 @@ function generate(presses, dict) {
     : null;
 
   const shiftFull = [];
+  const attempts = [];
   for (const dir of DIRS) {
     const codes = presses.map(p => decodeKey(p.code, dir));
-    if (codes.includes(null)) continue;
-    const read = readCodes(presses, codes);
-    if (!isReal(dict, read) || read.text === literal?.text) continue;
+    const read = codes.includes(null) ? null : readCodes(presses, codes);
+    const real = isReal(dict, read);
+    attempts.push({ dir, text: read?.text ?? null, real });
+    if (!real || read.text === literal?.text) continue;
     shiftFull.push({ text: read.text, kind: 'shift-full', dir, codes, changed: changedCount(presses, codes) });
   }
 
@@ -98,7 +100,7 @@ function generate(presses, dict) {
     .map(text => ({ text: text.toLowerCase(), kind: 'autocorrect', distance: distance(typed, text), changed: 0 }))
     .sort((a, b) => a.distance - b.distance);
 
-  return { typed, literal, autocorrect, shiftFull, shiftHand };
+  return { typed, literal, autocorrect, shiftFull, shiftHand, attempts };
 }
 
 export function candidatesFor(word, dict) {

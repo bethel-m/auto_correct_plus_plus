@@ -65,3 +65,11 @@ test('branch cap keeps long words fast', () => {
   candidatesFor(word('tyghbtyghbtyghbtyghb'), dict);
   expect(performance.now() - t0).toBeLessThan(500);
 });
+
+test('attempts record failed decodes for the step log', () => {
+  const c = candidatesFor(word('ms,r'), dict);
+  expect(c.attempts).toEqual([
+    { dir: 'right', text: 'name', real: true },
+    { dir: 'left', text: ',d.t', real: false },
+  ]);
+});

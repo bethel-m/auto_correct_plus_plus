@@ -15,7 +15,6 @@ for (const code of CODES) {
 CHAR_TO_KEY.set(' ', { code: 'Space', upper: false });
 CHAR_TO_KEY.set('\n', { code: 'Enter', upper: false });
 
-const isLetter = code => code.startsWith('Key');
 
 function encodeChars(text, move, state) {
   const out = [];
@@ -28,9 +27,8 @@ function encodeChars(text, move, state) {
       out.push({ code, shift: false, caps: state.caps });
       continue;
     }
-    // Letters show uppercase when Shift and Caps Lock disagree; symbols ignore Caps Lock.
-    const shift = isLetter(key.code) ? key.upper !== state.caps : key.upper;
-    out.push({ code, shift, caps: state.caps });
+    // The person never notices Caps Lock: they hold Shift only for the capitals they mean.
+    out.push({ code, shift: key.upper, caps: state.caps });
   }
   return out;
 }

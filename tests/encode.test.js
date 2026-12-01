@@ -17,8 +17,8 @@ test('encodeText caps lock toggles following presses', () => {
   const p = encodeText('ant', 'left');
   expect(codes(p)).toEqual(['CapsLock', 'KeyB', 'KeyR']);
   expect(p.map(x => x.caps)).toEqual([true, true, true]);
-  // intended lowercase: shift equals caps on letters
-  expect(p.slice(1).every(x => x.shift === x.caps)).toBe(true);
+  // the person does not notice Caps Lock, so they never hold Shift
+  expect(p.every(x => x.shift === false)).toBe(true);
 });
 
 test('encodeHand moves only one hand', () => {
