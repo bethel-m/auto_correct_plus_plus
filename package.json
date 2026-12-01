@@ -1,0 +1,25 @@
+{
+  "name": "shift-correct",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Autocorrect that detects when your hands have shifted on a QWERTY keyboard, with a script, not a model.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "postinstall": "node scripts/copy-dict.mjs",
+    "collisions": "node scripts/collisions.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.8.1",
+    "dictionary-en": "^4.0.0",
+    "nspell": "^2.1.5"
+  }
+}
