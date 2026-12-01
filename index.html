@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shift Correct</title>
+    <meta name="description" content="Autocorrect that notices when your hands have shifted on the keyboard — with a script, not a model." />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Shift Correct</h1>
+        <p class="lede">
+          Move your hands one key to the left or right and type normally. A plain script reverses the
+          shift, because a keyboard is a fixed grid. A small language model is only consulted when the
+          script finds two equally good answers.
+        </p>
+      </header>
+
+      <section class="panel">
+        <label for="typed">Your text</label>
+        <textarea id="typed" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" disabled
+          placeholder="Try typing “hello” with your hands one key to the right: jr;;p"></textarea>
+        <p id="caps-notice" class="notice" hidden>
+          Caps Lock is on. If you hit it by accident while shifted, the corrected text already ignores it.
+        </p>
+        <div class="examples" id="examples" aria-label="Examples">
+          <button type="button" id="clear" class="secondary">Clear</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Corrected</h2>
+        <div id="corrected" class="corrected" aria-live="polite"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Steps</h2>
+        <div id="steps" class="steps"></div>
+      </section>
+
+      <footer>
+        Live typing needs a physical keyboard; on a phone, use the examples.
+        QWERTY only. Shift detection: a lookup table. Ties: DistilBERT, in your browser.
+      </footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
