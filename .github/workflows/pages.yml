@@ -23,7 +23,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # onnxruntime-node (pulled in by Transformers.js) tries to download CUDA
+      # binaries on Linux x64. The site runs the model in the browser, so skip them.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
