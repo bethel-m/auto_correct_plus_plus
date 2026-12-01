@@ -7,13 +7,19 @@ import { pressChar } from './words.js';
 
 const MAX_BRANCHES = 256;
 const DIRS = ['right', 'left'];
+// Punctuation a shifted sentence can end a word with, once decoded.
+const DECODED_PUNCT = new Set([',', '.', ';', ':', '?', '!', "'", '"']);
+// Words containing these keys are numbers or symbols: never shift-decoded or autocorrected.
+const FIXED_KEY = /^(Digit|Numpad)|^(Minus|Equal|Backquote|Backslash)$/;
 const cache = new Map();
 
 export function clearCandidateCache() {
   cache.clear();
 }
 
-const signature = presses => presses.map(p => `${p.code}${p.shift ? '^' : ''}${p.caps ? '*' : ''}`).join(' ');
+const signature = word => [word.presses, word.leading ?? [], word.trailing ?? []]
+  .map(ps => ps.map(p => `${p.code}${p.shift ? '^' : ''}${p.caps ? '*' : ''}`).join(' '))
+  .join('|');
 
 // Text for a set of intended codes, or null if one of them is not a character.
 // A Caps Lock press that decodes to "a" was not a real toggle, so case flips back
@@ -35,12 +41,27 @@ function readCodes(presses, codes) {
     chars.push(ch.toLowerCase());
     uppers.push(upper);
   }
-  return { text: chars.join(''), cased: applyCase(chars.join(''), uppers) };
+  const text = chars.join('');
+  return {
+    text,
+    chars,
+    cased: applyCase(text, uppers),
+    perLetter: chars.map((c, i) => (uppers[i] ? c.toUpperCase() : c)).join(''),
+    // What the word looks like if Caps Lock was switched on by a slip earlier in the text.
+    inverted: presses.some(p => p.caps) ? chars.map((c, i) => (uppers[i] ? c : c.toUpperCase())).join('') : null,
+  };
 }
 
+// Letters with at most one inner apostrophe ("it's"); nspell would otherwise
+// accept "joe." and stop the decoded punctuation from being peeled off.
+const WORD_SHAPE = /^[a-z]+('[a-z]+)?$/;
+
 function isReal(dict, read) {
-  return read !== null && (dict.isWord(read.cased) || dict.isWord(read.text));
+  return read !== null && WORD_SHAPE.test(read.text)
+    && [read.cased, read.perLetter, read.inverted, read.text].some(form => form && dict.isWordStrict(form));
 }
+
+const decodesCapsLock = (presses, codes) => presses.some((p, i) => p.code === 'CapsLock' && codes[i] === 'KeyA');
 
 const changedCount = (presses, codes) => codes.filter((c, i) => c !== presses[i].code).length;
 
@@ -63,24 +84,55 @@ function oneHandCodes(presses, hand, dir) {
   return branches;
 }
 
+// A full-shift reading of the presses. If the whole decode is not a word, try it
+// with decoded punctuation peeled off the end ("hello," typed as "jr;;p.").
+function fullShift(presses, dir, dict) {
+  const codes = presses.map(p => decodeKey(p.code, dir));
+  const read = codes.includes(null) ? null : readCodes(presses, codes);
+  if (!read) return { attempt: { dir, text: null, real: false }, cand: null };
+  if (isReal(dict, read)) return { attempt: { dir, text: read.text, real: true }, cand: { read, codes, suffix: '' } };
+  let k = read.chars.length;
+  while (k > 0 && DECODED_PUNCT.has(read.chars[k - 1])) k--;
+  if (k > 0 && k < read.chars.length) {
+    const core = readCodes(presses.slice(0, k), codes.slice(0, k));
+    if (isReal(dict, core)) {
+      return {
+        attempt: { dir, text: read.text, real: true },
+        cand: { read: core, codes: codes.slice(0, k), suffix: read.chars.slice(k).join('') },
+      };
+    }
+  }
+  return { attempt: { dir, text: read.text, real: false }, cand: null };
+}
+
 function generate(presses, dict) {
-  const typedChars = presses.map(pressChar);
-  const typed = typedChars.every(c => c !== null) ? typedChars.join('') : null;
+  // Caps Lock presses are modifiers in the literal reading.
+  const typedChars = presses.filter(p => p.code !== 'CapsLock').map(pressChar);
+  const typed = typedChars.length && typedChars.every(c => c !== null) ? typedChars.join('') : null;
+  // weak: only an all-caps entry matches ("ok" for "OK"); it can tie with a shift
+  // reading but is never evidence about its neighbours.
   const literal = typed !== null && dict.isWord(typed)
-    ? { text: typed.toLowerCase(), kind: 'literal', changed: 0 }
+    ? { text: typed.toLowerCase(), kind: 'literal', changed: 0, weak: !dict.isWordStrict(typed) }
     : null;
+
+  if (presses.some(p => FIXED_KEY.test(p.code))) {
+    return { typed, literal, autocorrect: [], shiftFull: [], shiftHand: [], attempts: [], fixed: true };
+  }
 
   const shiftFull = [];
   const attempts = [];
   for (const dir of DIRS) {
-    const codes = presses.map(p => decodeKey(p.code, dir));
-    const read = codes.includes(null) ? null : readCodes(presses, codes);
-    const real = isReal(dict, read);
-    attempts.push({ dir, text: read?.text ?? null, real });
-    // One-letter words are everywhere in the dictionary, so a real one-letter
-    // word says nothing about a shift.
-    if (!real || read.text === literal?.text || (literal && presses.length === 1)) continue;
-    shiftFull.push({ text: read.text, kind: 'shift-full', dir, codes, changed: changedCount(presses, codes) });
+    const { attempt, cand } = fullShift(presses, dir, dict);
+    attempts.push(attempt);
+    if (!cand || cand.read.text === literal?.text) continue;
+    shiftFull.push({
+      text: cand.read.text, kind: 'shift-full', dir, codes: cand.codes, suffix: cand.suffix,
+      changed: changedCount(presses, cand.codes),
+      capsA: decodesCapsLock(presses, cand.codes),
+      // One-press words are everywhere in the dictionary, so a one-press reading
+      // only counts when a neighbouring word was shifted the same way.
+      weak: cand.codes.length === 1,
+    });
   }
 
   const shiftHand = [];
@@ -105,14 +157,19 @@ function generate(presses, dict) {
   return { typed, literal, autocorrect, shiftFull, shiftHand, attempts };
 }
 
+const hasExact = r => r.literal || r.shiftFull.some(c => !c.weak) || r.shiftHand.length;
+
+// core = [start, end): the presses the chosen reading covers; the rest is real
+// punctuation typed around the word.
 export function candidatesFor(word, dict) {
-  const key = signature(word.presses);
+  const key = signature(word);
   if (cache.has(key)) return cache.get(key);
-  let result = { ...generate(word.presses, dict), usedTrailing: false };
-  const exact = result.literal || result.shiftFull.length || result.shiftHand.length;
-  if (!exact && word.trailing.length && word.trailing.length < word.presses.length) {
-    const core = word.presses.slice(0, word.presses.length - word.trailing.length);
-    result = { ...generate(core, dict), usedTrailing: true };
+  const n = word.presses.length;
+  let result = { ...generate(word.presses, dict), usedTrailing: false, core: [0, n] };
+  const lead = word.leading?.length ?? 0;
+  const trail = word.trailing?.length ?? 0;
+  if (!hasExact(result) && (lead || trail) && lead + trail < n) {
+    result = { ...generate(word.presses.slice(lead, n - trail), dict), usedTrailing: true, core: [lead, n - trail] };
   }
   cache.set(key, result);
   return result;

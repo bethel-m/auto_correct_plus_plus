@@ -10,6 +10,7 @@ const plural = n => (n === 1 ? '' : 's');
 function choose(c, n) {
   const L = c.literal;
   const SF = c.shiftFull;
+  const strong = SF.filter(x => !x.weak);
   const SH = c.shiftHand;
   const A = c.autocorrect[0];
   const tie = list => ({ tie: list });
@@ -17,16 +18,20 @@ function choose(c, n) {
   const matchHand = n?.hand && SH.find(x => x.hand === n.hand && x.dir === n.dir);
   const byNeighbour = m => ({ cand: m, reason: `neighbour shifted ${n.dir}` });
 
+  // A Caps Lock press that decodes to "a" inside a real word was a slip, not a choice.
+  const capsA = strong.find(x => x.capsA);
+  if (capsA) return { cand: capsA, reason: 'Caps Lock was a shifted "a"' };
   if (L) {
     if (matchFull) return byNeighbour(matchFull);
     if (matchHand) return byNeighbour(matchHand);
     // A neighbour shifted the other way (or not at all) is evidence for the literal word.
-    if (n || !SF.length) return { cand: L, reason: 'no error' };
-    return tie([L, ...SF]);
+    if (n || !strong.length) return { cand: L, reason: 'no error' };
+    return tie([L, ...strong]);
   }
   // A non-word whose shift decode is a word: an exact match beats any fuzzy one.
-  if (SF.length === 1) return { cand: SF[0], reason: 'exact shift match' };
-  if (SF.length > 1) return matchFull ? byNeighbour(matchFull) : tie(SF);
+  if (strong.length === 1) return { cand: strong[0], reason: 'exact shift match' };
+  if (strong.length > 1) return matchFull ? byNeighbour(matchFull) : tie(strong);
+  if (matchFull) return byNeighbour(matchFull);
   if (SH.length) {
     if (matchHand) return byNeighbour(matchHand);
     if (A && A.distance <= 1) return { cand: A, reason: 'autocorrect, 1 edit beats a one-hand shift' };
@@ -34,16 +39,19 @@ function choose(c, n) {
     return tie(SH);
   }
   if (A) return { cand: A, reason: `autocorrect, ${A.distance} edit${plural(A.distance)}` };
-  return { cand: { text: null, kind: 'unchanged' }, reason: 'no suggestion' };
+  return { cand: { text: null, kind: 'unchanged' }, reason: c.fixed ? 'number or symbol, left as typed' : 'no suggestion' };
 }
 
 // What a word says about its neighbours: a decided shift, or a non-word with
 // exactly one full-shift reading (shifted even if it is still tied).
 function evidence(c, pick) {
   if (pick && !pick.tie && isShift(pick.cand)) return { dir: pick.cand.dir, hand: pick.cand.hand };
-  if (!c.literal && c.shiftFull.length === 1) return { dir: c.shiftFull[0].dir };
+  const strong = c.shiftFull.filter(x => !x.weak);
+  if (!c.literal && strong.length === 1) return { dir: strong[0].dir };
   return null;
 }
+
+const sameList = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 
 function pickAll(cands) {
   let picks = cands.map(c => choose(c, null));
@@ -56,25 +64,28 @@ function pickAll(cands) {
   }
   return picks;
 }
-const sameList = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+
+const revisionLine = r => `revised: ${r.from} → ${r.to} (${r.reason})`;
 
 function stepsFor(d) {
   const c = d.cands;
-  if (d.chosenCand === c.literal && !d.tie && !d.revisions.length) return [`${d.typed} → no error`];
+  if (d.chosenCand === c.literal && !d.tie && !d.revisions.length && !d.prefix && !d.suffix) {
+    return [`${d.typed} → no error`];
+  }
   const lines = [d.typed];
   if (c.literal) lines.push(`  literal "${c.literal.text}" ✓ dictionary`);
   const A = c.autocorrect[0];
   if (A) lines.push(`  autocorrect → ${A.text} (${A.distance} edit${plural(A.distance)})`);
-  else if (!c.literal && c.typed !== null) lines.push('  autocorrect: no suggestion');
+  else if (!c.literal && c.typed !== null && !c.fixed) lines.push('  autocorrect: no suggestion');
   for (const a of c.attempts) {
     const label = `  shift ${a.dir.padEnd(5)} →`;
     lines.push(a.text === null ? `${label} (runs off the keyboard) ✗` : `${label} "${a.text}" ${a.real ? '✓' : '✗'}`);
   }
   for (const h of c.shiftHand) lines.push(`  one hand (${h.hand} hand moved ${h.dir}) → "${h.text}" ✓`);
-  if (d.suffix) lines.push(`  kept "${d.suffix}" as punctuation`);
+  if (d.prefix || d.suffix) lines.push(`  kept "${d.prefix}…${d.suffix}" as punctuation`);
   if (d.tie) lines.push(`  tie → context model`);
   if (d.scoreLine) lines.push(`  ${d.scoreLine}`);
-  for (const r of d.revisions) lines.push(`  ${r}`);
+  for (const r of d.revisions) lines.push(`  ${revisionLine(r)}`);
   lines.push(`  chosen → ${d.chosen} (${d.reason})`);
   return lines;
 }
@@ -84,9 +95,12 @@ function stepsFor(d) {
 function finalize(decisions) {
   let parity = 0;
   return decisions.map(d => {
-    const presses = d.cands.usedTrailing ? d.presses.slice(0, d.presses.length - d.trailing.length) : d.presses;
+    const [start, end] = d.cands.core;
     const cand = d.chosenCand;
-    const uppers = presses.map((p, i) => {
+    // A decode that peeled punctuation off covers only its own codes.
+    const presses = d.presses.slice(start, cand.codes ? start + cand.codes.length : end);
+    const letters = cand.codes ? presses : presses.filter(p => p.code !== 'CapsLock');
+    const uppers = letters.map((p, i) => {
       if (cand.codes && p.code === 'CapsLock' && cand.codes[i] === 'KeyA') {
         parity ^= 1;
         return false;
@@ -94,16 +108,20 @@ function finalize(decisions) {
       return intendedUpper(p, parity);
     });
     let chosen;
-    if (cand.kind === 'unchanged') chosen = typedText(presses);
+    if (cand.kind === 'unchanged') chosen = presses.map(pressChar).filter(Boolean).join('');
     else if (cand.text.length === uppers.length) {
       chosen = [...cand.text].map((ch, i) => (uppers[i] ? ch.toUpperCase() : ch)).join('');
     } else chosen = applyCase(cand.text, uppers);
-    const suffix = d.cands.usedTrailing ? d.trailing.map(pressChar).join('') : '';
-    const out = { ...d, chosen, suffix };
+    const prefix = d.presses.slice(0, start).map(pressChar).join('');
+    const suffix = (cand.suffix ?? '') + d.presses.slice(end).map(pressChar).join('');
+    const out = { ...d, chosen, prefix, suffix };
     out.steps = stepsFor(out);
     return out;
   });
 }
+
+// Keep only revisions that still describe the current choice.
+const currentRevisions = (revisions, text) => revisions.filter(r => r.to === text);
 
 export function decideAll(words, cands, previous = []) {
   const picks = pickAll(cands);
@@ -120,13 +138,14 @@ export function decideAll(words, cands, previous = []) {
     if (pick.tie && prev && sameList(prev.tie, tieTexts) && prev.chosenCand) {
       ({ chosenCand, pending, reason, scoreLine } = prev);
     }
-    const revisions = prev ? [...(prev.revisions ?? [])] : [];
+    let revisions = prev ? [...(prev.revisions ?? [])] : [];
     const before = prev?.chosen?.toLowerCase();
-    if (prev && !prev.pending && before !== chosenCand.text?.toLowerCase() && chosenCand.text !== null) {
-      revisions.push(`revised: ${before} → ${chosenCand.text} (${reason})`);
+    if (prev && !prev.pending && chosenCand.text !== null && before !== chosenCand.text) {
+      revisions.push({ from: before, to: chosenCand.text, reason });
     }
+    revisions = currentRevisions(revisions, chosenCand.text);
     return {
-      index: i, typed, presses: w.presses, trailing: w.trailing, separatorAfter: w.separatorAfter,
+      index: i, typed, presses: w.presses, separatorAfter: w.separatorAfter,
       cands: cands[i], chosenCand, kind: chosenCand.kind, dir: chosenCand.dir, hand: chosenCand.hand,
       tie: tieTexts, tieCands: pick.tie, pending, reason, scoreLine, revisions,
     };
@@ -138,8 +157,11 @@ export function applyScores(decisions, index, scores, hasRightContext) {
   return finalize(decisions.map(d => {
     if (d.index !== index || !d.tieCands) return d;
     const best = d.tieCands.find(o => o.text === scores[0].text);
-    const revisions = [...d.revisions];
-    if (!d.pending && d.chosenCand.text !== best.text) revisions.push(`revised: ${d.chosenCand.text} → ${best.text} (context)`);
+    let revisions = [...d.revisions];
+    if (!d.pending && d.chosenCand.text !== best.text) {
+      revisions.push({ from: d.chosenCand.text, to: best.text, reason: 'context' });
+    }
+    revisions = currentRevisions(revisions, best.text);
     return {
       ...d, chosenCand: best, kind: best.kind, dir: best.dir, hand: best.hand, revisions,
       pending: !hasRightContext,

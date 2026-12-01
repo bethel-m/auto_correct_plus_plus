@@ -74,8 +74,8 @@ test('attempts record failed decodes for the step log', () => {
   ]);
 });
 
-test('a one-letter word is not shift-decoded', () => {
-  expect(candidatesFor(word('i'), dict).shiftFull).toEqual([]);
+test('one-letter shift readings are weak (they need neighbour evidence)', () => {
+  expect(candidatesFor(word('o'), dict).shiftFull.every(x => x.weak)).toBe(true);
 });
 
 test('a lone caps lock still decodes to "a"', () => {

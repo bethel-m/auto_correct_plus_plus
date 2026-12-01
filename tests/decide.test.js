@@ -51,8 +51,8 @@ test('left vs right decode is a tie', () => {
 
 test('neighbour evidence resolves a real-word collision', () => {
   // "view" is "bore" typed with hands moved left; its neighbours are moved left too
-  const d = run([...mixed(['the', 'left'], ['bore', 'left'], ['me', 'left']), ...space]);
-  expect(d.map(x => x.chosen)).toEqual(['the', 'bore', 'me']);
+  const d = run([...mixed(['the', 'left'], ['bore', 'left'], ['them', 'left']), ...space]);
+  expect(d.map(x => x.chosen)).toEqual(['the', 'bore', 'them']);
   expect(d[1].steps.at(-1)).toMatch(/neighbour shifted left/);
 });
 
@@ -84,7 +84,7 @@ test('real trailing punctuation is kept after a shifted word', () => {
 
 test('revision is logged when later words change an earlier one', () => {
   const first = run(typeText('view ')).map(d => ({ ...d, chosen: 'view', pending: false }));
-  const next = run([...typeText('view '), ...encodeText('me', 'left'), ...space], first);
+  const next = run([...typeText('view '), ...encodeText('them', 'left'), ...space], first);
   expect(next[0].chosen).toBe('bore');
   expect(next[0].steps).toContain('  revised: view → bore (neighbour shifted left)');
 });

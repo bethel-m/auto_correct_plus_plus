@@ -26,9 +26,15 @@ export function createScorer({ load = defaultLoad, onStatus = () => {} } = {}) {
   const ready = () => {
     loading ??= (async () => {
       onStatus('loading');
-      const loaded = await load();
-      onStatus('ready');
-      return loaded;
+      try {
+        const loaded = await load();
+        onStatus('ready');
+        return loaded;
+      } catch (err) {
+        loading = null; // let the next tie try again
+        onStatus('error');
+        throw err;
+      }
     })();
     return loading;
   };
@@ -61,6 +67,7 @@ export function createScorer({ load = defaultLoad, onStatus = () => {} } = {}) {
           .map((text, i) => ({ text, score: Math.round((100 * exps[i]) / sum) / 100 }))
           .sort((a, b) => b.score - a.score);
       })());
+      cache.get(key).catch(() => cache.delete(key));
     }
     return cache.get(key);
   }

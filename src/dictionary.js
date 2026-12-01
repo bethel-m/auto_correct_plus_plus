@@ -5,7 +5,11 @@ import nspell from 'nspell';
 export function createDictionary(aff, dic) {
   const spell = nspell({ aff, dic });
   return {
-    isWord: w => spell.correct(w) || spell.correct(w.toLowerCase()),
+    // Typed words: as typed, lowercase, or an all-caps entry ("ok" for "OK").
+    isWord: w => [w, w.toLowerCase(), w.toUpperCase()].some(form => form && spell.correct(form)),
+    // Shift decodes: only as written or lowercase, so abbreviations like "NW" do not
+    // turn every shifted short word into a tie.
+    isWordStrict: w => spell.correct(w) || spell.correct(w.toLowerCase()),
     suggest: w => spell.suggest(w),
   };
 }

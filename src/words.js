@@ -2,10 +2,11 @@
 // keys stay inside, because ; , . / [ ' are what letters become when shifted.
 import { codeToChar, KEY_SYMBOL } from './keyboard.js';
 
-export const PUNCT_CODES = ['Comma', 'Period', 'Semicolon', 'Quote', 'Slash', 'Digit1'];
-const NEEDS_SHIFT = new Set(['Slash', 'Digit1']); // only ? and ! are sentence punctuation
+export const PUNCT_CODES = ['Comma', 'Period', 'Semicolon', 'Quote', 'Slash', 'Digit1', 'Digit0'];
+const NEEDS_SHIFT = new Set(['Slash', 'Digit1', 'Digit0']); // only ? ! ) are sentence punctuation
 
 const isPunct = p => PUNCT_CODES.includes(p.code) && (!NEEDS_SHIFT.has(p.code) || p.shift);
+const isLeading = p => p.code === 'Quote' || (p.code === 'Digit9' && p.shift); // ' " (
 const isSeparator = p => p.code === 'Space' || p.code === 'Enter';
 
 export function splitWords(log, { joinEnter = () => false } = {}) {
@@ -32,7 +33,7 @@ export function splitWords(log, { joinEnter = () => false } = {}) {
       finish(press.code === 'Space' ? 'space' : 'newline');
       continue;
     }
-    current ??= { index: words.length, start: i, presses: [], trailing: [], separatorAfter: null };
+    current ??= { index: words.length, start: i, presses: [], leading: [], trailing: [], separatorAfter: null };
     current.presses.push(press);
   }
   if (current) words.push(current);
@@ -40,6 +41,9 @@ export function splitWords(log, { joinEnter = () => false } = {}) {
     let k = w.presses.length;
     while (k > 0 && isPunct(w.presses[k - 1])) k--;
     w.trailing = w.presses.slice(k);
+    let j = 0;
+    while (j < k && isLeading(w.presses[j])) j++;
+    w.leading = w.presses.slice(0, j);
   }
   return words;
 }
