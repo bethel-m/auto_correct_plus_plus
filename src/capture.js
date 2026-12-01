@@ -1,11 +1,13 @@
 // Physical keys in, key log out. The text field only displays the log, so the
-// app owns every edit: Backspace is handled here, paste and cursor moves are off.
+// app owns every edit : Backspace is handled here, paste and cursor moves are off.
 import { ROWS } from './keyboard.js';
 
 const RECORDED = new Set([...ROWS.flat(), 'Space', 'Backquote', 'Minus', 'Equal',
   ...Array.from({ length: 10 }, (_, i) => `Digit${i}`)]);
 const IGNORED = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Escape']);
 const SHIFTS = new Set(['ShiftLeft', 'ShiftRight']);
+
+
 
 export function attachCapture(el, onLog) {
   let log = [];
