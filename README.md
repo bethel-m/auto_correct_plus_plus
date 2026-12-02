@@ -1,4 +1,4 @@
-# Shift Correct
+# auto correct ++
 
 Autocorrect that notices when your hands have slid one key to the left or right on a QWERTY
 keyboard — and fixes it with a plain script, not a trained model.
