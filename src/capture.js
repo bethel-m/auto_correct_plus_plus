@@ -13,6 +13,7 @@ export function attachCapture(el, onLog) {
   let log = [];
   let pendingShift = null; // a Shift press that has not been used as a modifier yet
   let capsDown = false;
+  const shiftsDown = new Set();
 
   const press = (code, e) => ({ code, shift: e.shiftKey, caps: e.getModifierState?.('CapsLock') ?? false });
   const push = p => {
@@ -23,6 +24,17 @@ export function attachCapture(el, onLog) {
   function onKeyDown(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (SHIFTS.has(e.code)) {
+      if (e.repeat) return;
+      // One Shift held while the other is pressed: the second is being typed as a key
+      // with Shift held ("?" typed with hands moved right is Shift + right Shift).
+      const other = [...shiftsDown].find(c => c !== e.code);
+      shiftsDown.add(e.code);
+      if (other) {
+        pendingShift = null;
+        e.preventDefault();
+        push({ code: e.code, shift: true, caps: e.getModifierState?.('CapsLock') ?? false });
+        return;
+      }
       pendingShift = e.code;
       return;
     }
@@ -44,6 +56,7 @@ export function attachCapture(el, onLog) {
   }
 
   function onKeyUp(e) {
+    shiftsDown.delete(e.code);
     if (SHIFTS.has(e.code) && pendingShift === e.code) {
       pendingShift = null;
       push({ code: e.code, shift: false, caps: e.getModifierState?.('CapsLock') ?? false });

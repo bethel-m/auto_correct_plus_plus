@@ -25,7 +25,9 @@ tie appears.
 4. **Rules decide:**
    - an exact dictionary match from a shift beats any fuzzy autocorrect match;
    - neighbouring shifted words are evidence (the same direction only);
-   - one-hand readings are weaker and never override a real word alone.
+   - one-hand readings are weaker and never override a real word alone;
+   - common words typed correctly (`in`, `we`, `of`…) are kept unless a neighbour was shifted,
+     even though many of them also decode to a word (`in` → `om`).
 5. **Only true ties go to the model** — e.g. `idr` is `use` (hands moved right) or `oft`
    (hands moved left). DistilBERT, running in your browser with Transformers.js, scores each
    candidate in the sentence.

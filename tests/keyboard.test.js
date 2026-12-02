@@ -21,7 +21,10 @@ test('decode right shift edge keys', () => {
 
 test('no neighbour gives null', () => {
   expect(decodeKey('Tab', 'right')).toBeNull();
-  expect(decodeKey('Digit5', 'right')).toBeNull();
+  expect(decodeKey('Backquote', 'right')).toBeNull();
+  expect(decodeKey('Equal', 'left')).toBeNull();
+  // The number row is on the grid: a shifted "!" (Shift+1) is typed as Shift+2.
+  expect(decodeKey('Digit2', 'right')).toBe('Digit1');
 });
 
 test('encode is the inverse of decode', () => {

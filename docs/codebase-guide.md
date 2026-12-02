@@ -74,6 +74,7 @@ shift-correct/                    (local folder name; the project is "auto corre
 │   ├── dictionary.js             Hunspell wrapper: isWord, isWordStrict, suggest
 │   ├── distance.js               Damerau–Levenshtein (OSA) edit distance
 │   ├── candidates.js             every reading of one word (literal, autocorrect, shifts)
+│   ├── common-words.js           149 most frequent English words (kept as typed unless a neighbour shifted)
 │   ├── decide.js                 rules that choose a reading; case; step log; revisions
 │   ├── context.js                the only model: DistilBERT masked-LM tie scorer
 │   ├── pipeline.js               runs everything on each key-log change; async tie scoring
@@ -104,7 +105,7 @@ shift-correct/                    (local folder name; the project is "auto corre
 ```bash
 npm install        # also runs postinstall → public/dict/en.aff, en.dic
 npm run dev        # Vite dev server
-npm test           # vitest run (89 tests; 3 live-model tests skipped)
+npm test           # vitest run (99 tests; 3 live-model tests skipped)
 npm run build      # → dist/
 npm run collisions # regenerate docs/collisions.md
 ```
@@ -247,6 +248,7 @@ panel. `steps` is the step log for the word.
 
 ```js
 ROWS = [
+  [Backquote, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, Minus, Equal],
   [Tab, Q, W, E, R, T, Y, U, I, O, P, BracketLeft, BracketRight, Backslash],
   [CapsLock, A, S, D, F, G, H, J, K, L, Semicolon, Quote, Enter],
   [ShiftLeft, Z, X, C, V, B, N, M, Comma, Period, Slash, ShiftRight],
@@ -265,10 +267,14 @@ ROWS = [
 
 **Decisions and edge cases**
 
-- **Only three rows.** The number row is *not* in `ROWS`, so digits never shift. This was
-  deliberate: digits are kept as typed (see `FIXED_KEY`), and including the number row would
-  make shifted sentences that contain numbers ambiguous. Cost: a shifted hand that strays onto
-  the number row is not modelled.
+- **Four rows, including the number row.** The number row is on the grid so that shifted
+  sentence punctuation on it decodes: `!` (Shift+1) typed with hands moved right is `@`
+  (Shift+2), and with hands moved left is `~` (Shift+Backquote). Digits themselves are still
+  never corrected: a word with an *unshifted* number-row key is left as typed (`isFixed` in
+  `candidates.js`). So `2024` typed with shifted hands stays as the digits typed. The row was
+  originally left out; it was added when the guide showed that shifted `!` could not be decoded.
+- Backspace is not on the grid (Equal shifted right would hit it), because Backspace edits the
+  log rather than being recorded.
 - **Edge keys are real positions.** With hands moved left, `a` is typed as Caps Lock, `q` as
   Tab and `z` as left Shift. With hands moved right, `'` is typed as Enter, `/` as right Shift
   and `]` as Backslash. This is why `capture.js` records lone Shift taps and Caps Lock, and why
@@ -294,6 +300,11 @@ ROWS = [
   and released with no other key in between (`pendingShift`). That lone tap is what typing `z`
   with hands moved left produces (or `/` with hands moved right). The recorded press has
   `shift: false`.
+- **Shift pressed while the other Shift is held.** `?` is Shift+`/`. With hands moved right,
+  `/` is right Shift, so a shifted `?` is *left Shift held + right Shift pressed*. `shiftsDown`
+  tracks which Shift keys are down; when one is pressed while the other is held, it is recorded
+  immediately as a key with `shift: true` (and the held one is no longer a lone-tap candidate).
+  Auto-repeat keydowns of a held Shift are ignored.
 - **Caps Lock arrives oddly.** On macOS Chrome, turning Caps Lock *off* sends only a `keyup`.
   `capsDown` tracks whether a keydown was seen. A keyup without one is recorded as a press, so
   Caps Lock is recorded exactly once per tap whichever events arrive.
@@ -371,13 +382,18 @@ by step.
 
 **1. The literal reading.** The typed characters, *skipping Caps Lock presses* (Caps Lock is a
 modifier in a literal reading). If any other press has no character (Tab, Shift, Enter), `typed`
-is `null` and there is no literal. If `dict.isWord(typed)`, the literal candidate exists. It has
-`weak: true` when it only matched through the uppercase form (`ok`). Note: **`literal.weak` is
-currently not read anywhere**; see §16.
+is `null` and there is no literal. If `dict.isWord(typed)`, the literal candidate exists. Two
+flags make it harder to override (rule 4 in §7):
 
-**2. Fixed words.** If any press is a digit, Numpad key, Minus, Equal, Backquote or Backslash,
-the word is a number or symbol. It gets no shift readings and no autocorrect, and stays as typed
-(`2024` used to be "corrected" to `202nd`).
+- `weak: true` when it only matched through the uppercase form (`ok`, listed as `OK`).
+- `common: true` when it is in `COMMON_WORDS` (`common-words.js`), the 149 most frequent
+  English words.
+
+**2. Fixed words.** If any press is a Numpad key, Backslash, or a number-row key (digit, Minus,
+Equal, Backquote) *without Shift*, the word is a number or symbol. It gets no shift readings and
+no autocorrect, and stays as typed (`2024` used to be "corrected" to `202nd`). Number-row keys
+*with* Shift (`! @ ~`…) do not freeze the word, because a shifted hand produces them (§6.1), but
+a word containing one gets no autocorrect (Hunspell cannot fix `@home`).
 
 **3. Full-shift readings** (`fullShift`), once per direction:
 
@@ -396,7 +412,11 @@ the word is a number or symbol. It gets no shift readings and no autocorrect, an
   and similar, which would stop punctuation from being peeled.
 - **Peeling decoded punctuation.** If the whole decode is not a word, trailing decoded
   punctuation (`, . ; : ? ! ' "`) is peeled off, and the rest is checked again. That is how
-  `jr;;p.` → `hello` + suffix `,`. The suffix is kept in the output.
+  `jr;;p.` → `hello` + suffix `,`. The suffix is kept in the output. **Exception:** a `;` or `:`
+  decoded from a *letter* key is not peeled. That is an `l` read with hands moved left, and
+  without the exception a correctly typed `well` read as `er` + `;;` and tied with itself.
+  A right-shifted `;` is typed on the Quote key, so it is still peeled (`wait; then go` works).
+  Cost: a *left*-shifted semicolon (typed as `l`) is not decoded.
 - A full-shift reading equal to the literal is dropped (it adds nothing).
 - `weak: true` when the reading is a single key. Single letters (`a`, `s`, `d`...) are all
   dictionary words, so one-key readings would otherwise turn every one-letter word into a
@@ -416,10 +436,12 @@ where that hand's keys are decoded and the other hand's keys stay:
   territory, and allowing it floods the list with noise.
 - Readings already present (literal, full shift) are not repeated.
 
-**5. Autocorrect.** Only if there is no literal reading and `typed` is not `null`. Top 5 Hunspell
-suggestions, lowercased, with edit distance, sorted by distance. The sort is stable, so among
-equal distances **Hunspell's own order wins**. That is why `teh` → `ten`, not `the` (both are 1
-edit; Hunspell lists `ten` first). See §16.
+**5. Autocorrect.** Only if there is no literal reading, `typed` is not `null`, and the word has
+no number-row symbol. *All* Hunspell suggestions are lowercased, given an edit distance, and
+sorted: nearest first, then suggestions made of the **same letters** as the typed word (a
+transposition, the most common typo), then Hunspell's own order. The top 5 are kept. Ranking
+before cutting matters: for `teh`, Hunspell lists `ten` first and `the` ninth, so the earlier
+"take 5, then sort" gave `ten`.
 
 **6. The punctuation retry.** If the whole word produced no *exact* reading (no literal, no
 strong full shift, no one-hand shift) and it has leading or trailing punctuation, everything is
@@ -470,7 +492,8 @@ The core is `choose(cands, neighbourEvidence)`, described rule by rule in §7. A
   chosen → <text> (<reason>)
 ```
 
-A word that was correct as typed and needed nothing collapses to one line: `fine → no error`.
+A word that was kept as typed collapses to one line with its reason: `fine → no error`,
+`in → common word, kept as typed`.
 
 ### 6.9 `context.js`: the only model
 
@@ -557,7 +580,9 @@ shifts, **A** best autocorrect.
 | 2 | L, and `n` matches an SF direction | that SF | `neighbour shifted <dir>` | `od` is a word, but next to shifted words it is `is`. |
 | 3 | L, and `n` matches an SH hand and direction | that SH | `neighbour shifted <dir>` | Same, for one hand. |
 | 4 | L, and (`n` exists or no strong SF) | L | `no error` | A neighbour shifted the *other* way, or not shifted, is evidence for the typed word. |
-| 5 | L and strong SF, no evidence | **tie** [L, ...strong] | `tie → context model` | `in` vs `om`: the script has no basis to choose. |
+| 4b | L is `common` (strong SF exists, no evidence) | L | `common word, kept as typed` | `in`, `we`, `of`, `well`… also decode to words. Without this, 18 of 109 very common words went to the model when typed correctly. |
+| 4c | L is `weak` (strong SF exists, no evidence) | L | `dictionary lists it in capitals, kept as typed` | `ok` → `pl` won at 0.55 with the model. |
+| 5 | L and strong SF, no evidence | **tie** [L, ...strong] | `tie → context model` | `fir` vs `due`/`got`: an uncommon word, so the script has no basis to choose. |
 | 6 | no L, exactly one strong SF | that SF | `exact shift match` | An exact dictionary match beats any fuzzy match (§15, D1). |
 | 7 | no L, two strong SF | SF matching `n`, else **tie** | | `idr` → `use`/`oft`. |
 | 8 | no L, `n` matches a weak SF | that SF | `neighbour shifted <dir>` | One-letter words need a shifted neighbour (`s` → `a` in `o s, s vsy`). |
@@ -662,8 +687,11 @@ because the joined word has a right-shift reading (`i'm`).
 i will idr it        → use 0.95 · oft 0.05   → "i will use it"
 the puppy is so viyr → cute 1.00 · bout 0.00 → "the puppy is so cute" (pending: no right context)
 i fir it             → got 1.00 · fir 0.00 · due 0.00 → "i got it"
-in 2024 we           → in 1.00 · om 0.00; we 0.92 · er 0.08
 ```
+
+Before rule 4b, `in 2024 we` sent both `in` (vs `om`) and `we` (vs `er`) to the model. The
+model kept both (`in 1.00`, `we 0.92`), but it meant a 70 MB download for an ordinary sentence.
+Now they are `common word, kept as typed` and the model is never asked.
 
 `viyr` also has a one-hand reading (`cite`), but the tie only includes the two strong full shifts
 (rule 7), so `cite` is listed in the steps and never scored.
@@ -718,7 +746,9 @@ The rules that resolve it:
 6. **Contractions**: `'` inside a word is part of `WORD_SHAPE`. A right-shifted `'` is Enter,
    handled by `joinEnter`.
 
-Known gaps are in §16 (`well` → `er;;`, right-shifted `?`, shifted `!`).
+7. **Shifted `?` and `!`**: right-shifted `?` arrives as Shift held + right Shift (§6.2).
+   Shifted `!` lands on the number row as `@` or `~` (§6.1). Both decode back and are peeled.
+8. **Semicolons from letters**: a decoded `;`/`:` typed on a letter key is not peeled (§6.7).
 
 ---
 
@@ -780,7 +810,7 @@ arrive. That is intended ("yes, revise").
 
 ## 13. Testing
 
-Vitest with jsdom. 14 files, 89 tests, plus 3 live-model tests skipped by default.
+Vitest with jsdom. 15 files, 99 tests, plus 3 live-model tests skipped by default.
 
 | File | Covers |
 |---|---|
@@ -798,6 +828,7 @@ Vitest with jsdom. 14 files, 89 tests, plus 3 live-model tests skipped by defaul
 | `pipeline.test.js` | sync then async updates, context passed, stale results dropped, tentative word, contraction join, normal newline |
 | `examples.test.js` | every example produces its `expected` text; tie examples really tie; Caps Lock notice |
 | `review-fixes.test.js` | regression tests for the final review (C1, I1–I9, Caps Lock non-toggle) |
+| `guide-bugs.test.js` | regression tests for the bugs found while writing this guide (G1–G6, §16) |
 
 **Helpers.** `helpers/dict.js` loads the real dictionary from `public/dict` (so tests need
 `npm install` first). `helpers/fake-model.js` is a tiny masked LM with whitespace tokens that
@@ -858,36 +889,29 @@ Every significant choice, why it was made and what it costs.
 | D18 | Build target ES2022 | Top-level await. | No pre-2021 browsers. |
 | D19 | Skip onnxruntime-node CUDA in CI | 404 on the CUDA download. | None for the site. |
 | D20 | Literal reading skips Caps Lock presses | Caps Lock is a modifier when the word is read literally. | — |
+| D21 | Common words and capitals-only words are kept as typed unless a neighbour shifted | 18 of 109 very common words tied with a shift reading; `ok` became `pl`. | If you mean `om` and type `in` with your hands moved left, it is only corrected when a neighbouring word was also shifted. |
+| D22 | A `;`/`:` decoded from a letter is not peeled | `well` → `er;;`. | Left-shifted semicolons are not decoded. |
+| D23 | Number row on the grid; only unshifted number-row keys freeze a word | Shifted `!` must decode. | Digits typed with shifted hands stay as the wrong digits. |
+| D24 | Rank all autocorrect suggestions, prefer same letters on equal distance | `teh` → `ten`. | A transposition is preferred over an equally close substitution. |
 
 ---
 
 ## 16. Known bugs and limitations
 
-### Found while writing this guide (not fixed yet)
+### Found while writing this guide (all fixed, tests in `guide-bugs.test.js`)
 
-1. **A correctly typed `ok` can become `pl`.** `ok` is a weak literal (Hunspell lists only `OK`),
-   and its left-shift decode `pl` is a word, so it is a tie. With little context the model
-   picks `pl` (`ok fine` → `pl 0.55 · ok 0.45` → **"pl fine"**). The `weak` flag that was meant
-   to handle this is computed in `candidates.js` but **never read** in `decide.js`. A likely fix:
-   a weak literal does not tie with a shift reading unless a neighbour was shifted.
-2. **`well` ties with `er;;`.** Typed normally, `well` decoded left is `er;;`. The punctuation peel
-   treats the decoded `;;` as sentence punctuation and finds `er`. If the model chose it, the
-   output would be `er;;`. `;` and `:` are rarely sentence-final; peeling should probably
-   exclude decoded `;`, or require the peeled punctuation to be typed with the same shift.
-3. **Ties are common in normal typing, so the model loads in most sessions.** Of 109 very common
-   words typed correctly, 18 go to the model when no neighbour is shifted: `of in for on he by we
-   or up go no him use two our well us ok`. The model usually keeps the typed word (`in 1.00`,
-   `we 0.92`), but it means the 70 MB download happens in nearly every session, and the README's
-   "free typing almost never needs the model" is too strong. A cheap fix is to prefer the
-   literal when no word in the sentence is shifted.
-4. **A live right-shifted `?` breaks its word.** `?` is Shift+Slash. Shifted right, that is
-   Shift held + right Shift. Capture records it as a bare right-Shift press with `shift: false`,
-   which decodes to `/`, not `?`, so `yjsy⇧` stays **`yjsy`** (the `⇧` also disappears from the
-   output). The example encoder hides this because it gives that press `shift: true`.
-5. **Shifted `!` is not modelled.** `!` is on the number row, which does not shift. A real hand
-   moved right types `@` (Shift+2). Digit2 is a fixed key, so the whole word is left as typed.
-6. **`teh` → `ten`, not `the`.** Both are 1 edit. The stable sort keeps Hunspell's order, which
-   puts `ten` first. Ranking ties by word frequency would fix it.
+| # | Bug | Fix |
+|---|---|---|
+| G1 | A correctly typed `ok` became `pl` (`ok fine` → `pl 0.55 · ok 0.45`). The `weak` flag meant for this was computed but never read. | Rule 4c: a weak literal is kept unless a neighbour shifted. |
+| G2 | 18 of 109 very common words (`of in for on he by we or up go no him use two our well us ok`) tied with a shift reading, so the model loaded in nearly every session. | Rule 4b and `common-words.js`. Now 0 of those 109 reach the model. |
+| G3 | `well` decoded left as `er` + `;;` and tied with itself. | A `;`/`:` decoded from a letter key is not peeled. |
+| G4 | A live right-shifted `?` (Shift held + right Shift) was recorded as a bare Shift, decoded to `/`, and broke the word (`yjsy⇧` → `yjsy`). The example encoder hid it. | Capture records a Shift pressed while the other is held as a shifted key. |
+| G5 | Shifted `!` was not modelled: a right-shifted `!` is `@`, a digit key, which froze the word. | Number row added to the grid; only unshifted number-row keys freeze a word. |
+| G6 | `teh` → `ten`, because `the` was Hunspell's 9th suggestion and only 5 were considered. | Rank all suggestions; same letters first on equal distance. |
+
+Remaining cost of these fixes: a lone shifted word whose *typed* form is a common word is kept
+(it needs a shifted neighbour); a left-shifted semicolon is not decoded; digits typed with
+shifted hands stay as typed.
 
 ### Deferred minors (from the final review)
 
@@ -903,8 +927,8 @@ Every significant choice, why it was made and what it costs.
 
 ### Limits by design
 
-QWERTY only. One-key horizontal shifts only. No vertical shifts, no two-key shifts. The number
-row never shifts. Live typing needs a physical keyboard. Caps Lock is best-effort live, because
+QWERTY only. One-key horizontal shifts only. No vertical shifts, no two-key shifts. Digits are
+never corrected (only shifted symbols on the number row are). Live typing needs a physical keyboard. Caps Lock is best-effort live, because
 browsers report it inconsistently. Safari has not been tested. The candidate cache is never
 cleared during a session.
 
@@ -918,8 +942,10 @@ cleared during a session.
   `candidates.js`.
 - **Vertical shifts**: add `up`/`down` to `STEP` as row moves. Rows are offset, so define the
   column mapping explicitly. Add the directions to `DIRS` in `candidates.js` and to the step log.
-- **Number row shifts**: add a row to `ROWS` and remove digits from `FIXED_KEY`. Expect many
-  more ties in sentences with numbers.
+- **Correcting shifted digits**: the number row is already on the grid; remove the unshifted
+  number-row condition from `isFixed`. Expect many ties: every digit decodes to another digit.
+- **Common words**: `common-words.js` is a plain list. A frequency-ranked list (or a larger
+  one) changes how often the model is asked; check `npm test` and the tie examples after.
 - **Another tie breaker**: anything with `score(left, candidates, right) → [{ text, score }]`
   sorted best first can replace `createScorer`. For example, a hosted API, or word frequencies
   for the common-word ties in §16.

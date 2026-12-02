@@ -4,13 +4,17 @@ import { decodeKey, codeToChar, handOf } from './keyboard.js';
 import { distance } from './distance.js';
 import { applyCase, intendedUpper } from './case.js';
 import { pressChar } from './words.js';
+import { COMMON_WORDS } from './common-words.js';
 
 const MAX_BRANCHES = 256;
 const DIRS = ['right', 'left'];
 // Punctuation a shifted sentence can end a word with, once decoded.
 const DECODED_PUNCT = new Set([',', '.', ';', ':', '?', '!', "'", '"']);
-// Words containing these keys are numbers or symbols: never shift-decoded or autocorrected.
-const FIXED_KEY = /^(Digit|Numpad)|^(Minus|Equal|Backquote|Backslash)$/;
+// Words containing these presses are numbers or symbols: never shift-decoded or
+// autocorrected. A number-row key with Shift held is a symbol ("!", "@", "~") that a
+// shifted hand can produce, so only unshifted ones count.
+const NUMBER_ROW = /^(Digit\d|Minus|Equal|Backquote)$/;
+const isFixed = p => p.code.startsWith('Numpad') || p.code === 'Backslash' || (NUMBER_ROW.test(p.code) && !p.shift);
 const cache = new Map();
 
 export function clearCandidateCache() {
@@ -92,7 +96,10 @@ function fullShift(presses, dir, dict) {
   if (!read) return { attempt: { dir, text: null, real: false }, cand: null };
   if (isReal(dict, read)) return { attempt: { dir, text: read.text, real: true }, cand: { read, codes, suffix: '' } };
   let k = read.chars.length;
-  while (k > 0 && DECODED_PUNCT.has(read.chars[k - 1])) k--;
+  // A ";" or ":" decoded from a letter key is an "l" read with hands moved left
+  // ("well" → "er;;"); words ending in "l" are far more common than shifted semicolons.
+  const letterColon = i => (read.chars[i] === ';' || read.chars[i] === ':') && presses[i].code.startsWith('Key');
+  while (k > 0 && DECODED_PUNCT.has(read.chars[k - 1]) && !letterColon(k - 1)) k--;
   if (k > 0 && k < read.chars.length) {
     const core = readCodes(presses.slice(0, k), codes.slice(0, k));
     if (isReal(dict, core)) {
@@ -109,13 +116,17 @@ function generate(presses, dict) {
   // Caps Lock presses are modifiers in the literal reading.
   const typedChars = presses.filter(p => p.code !== 'CapsLock').map(pressChar);
   const typed = typedChars.length && typedChars.every(c => c !== null) ? typedChars.join('') : null;
-  // weak: only an all-caps entry matches ("ok" for "OK"); it can tie with a shift
-  // reading but is never evidence about its neighbours.
+  // weak: only an all-caps entry matches ("ok" for "OK"). common: one of the most
+  // frequent English words. Either way the typed word is kept unless a neighbouring
+  // word was shifted: it does not tie with a shift reading on its own.
   const literal = typed !== null && dict.isWord(typed)
-    ? { text: typed.toLowerCase(), kind: 'literal', changed: 0, weak: !dict.isWordStrict(typed) }
+    ? {
+      text: typed.toLowerCase(), kind: 'literal', changed: 0,
+      weak: !dict.isWordStrict(typed), common: COMMON_WORDS.has(typed.toLowerCase()),
+    }
     : null;
 
-  if (presses.some(p => FIXED_KEY.test(p.code))) {
+  if (presses.some(isFixed)) {
     return { typed, literal, autocorrect: [], shiftFull: [], shiftHand: [], attempts: [], fixed: true };
   }
 
@@ -150,9 +161,17 @@ function generate(presses, dict) {
     }
   }
 
-  const autocorrect = literal || typed === null ? [] : dict.suggest(typed).slice(0, 5)
+  // Symbols from the number row ("@home") are not something Hunspell can fix.
+  const symbols = presses.some(p => NUMBER_ROW.test(p.code));
+  // Among equally close suggestions, one with the same letters as the typed word comes
+  // first: swapped letters ("teh" → "the") are the most common typo.
+  const letters = w => [...w.toLowerCase()].sort().join('');
+  const sameLetters = text => (letters(text) === letters(typed) ? 0 : 1);
+  // All suggestions are ranked before the top 5 are kept: Hunspell lists "the" ninth for "teh".
+  const autocorrect = literal || typed === null || symbols ? [] : dict.suggest(typed)
     .map(text => ({ text: text.toLowerCase(), kind: 'autocorrect', distance: distance(typed, text), changed: 0 }))
-    .sort((a, b) => a.distance - b.distance);
+    .sort((a, b) => a.distance - b.distance || sameLetters(a.text) - sameLetters(b.text))
+    .slice(0, 5);
 
   return { typed, literal, autocorrect, shiftFull, shiftHand, attempts };
 }

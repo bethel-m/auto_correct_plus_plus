@@ -26,6 +26,10 @@ function choose(c, n) {
     if (matchHand) return byNeighbour(matchHand);
     // A neighbour shifted the other way (or not at all) is evidence for the literal word.
     if (n || !strong.length) return { cand: L, reason: 'no error' };
+    // Frequent words, and words the dictionary only lists in capitals ("OK"), need a
+    // shifted neighbour before a shift reading is even considered.
+    if (L.common) return { cand: L, reason: 'common word, kept as typed' };
+    if (L.weak) return { cand: L, reason: 'dictionary lists it in capitals, kept as typed' };
     return tie([L, ...strong]);
   }
   // A non-word whose shift decode is a word: an exact match beats any fuzzy one.
@@ -70,7 +74,7 @@ const revisionLine = r => `revised: ${r.from} → ${r.to} (${r.reason})`;
 function stepsFor(d) {
   const c = d.cands;
   if (d.chosenCand === c.literal && !d.tie && !d.revisions.length && !d.prefix && !d.suffix) {
-    return [`${d.typed} → no error`];
+    return [`${d.typed} → ${d.reason}`];
   }
   const lines = [d.typed];
   if (c.literal) lines.push(`  literal "${c.literal.text}" ✓ dictionary`);
