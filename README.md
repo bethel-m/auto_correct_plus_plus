@@ -63,4 +63,4 @@ QWERTY only, one-key horizontal shifts only, physical keyboards for live typing 
 example buttons). Caps Lock handling is best-effort when typing live; macOS can ignore a quick
 tap on it.
 
-Design and plan: [`docs/superpowers/`](docs/superpowers/). How the code works, every rule and every known edge case: [`docs/codebase-guide.md`](docs/codebase-guide.md).
+Design and plan: [`docs/superpowers/`](docs/superpowers/).

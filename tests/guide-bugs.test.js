@@ -1,4 +1,4 @@
-// Regressions for the bugs found while writing docs/codebase-guide.md.
+// Regressions for bugs G1–G6 found while reviewing the code.
 import { test, expect } from 'vitest';
 import { createPipeline } from '../src/pipeline.js';
 import { correctedText } from '../src/render.js';
